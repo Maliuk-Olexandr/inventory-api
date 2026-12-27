@@ -52,6 +52,8 @@ curl http://localhost:3000/auth/me -H "Authorization: Bearer <token>"
 
 After 5 failed sign-ins for one username within 15 minutes, sign-in with it responds with `429`, even with the correct password, until 15 minutes have passed since the first of them. A successful sign-in or a server restart resets the count.
 
+A sign-in counts as failed until its password check ends, so that parallel guesses cannot bypass the limit. Because of this, more than 5 simultaneous sign-ins for one username can respond with `429` even with the correct password, and fewer are enough after recent failures. Try again once the others have finished.
+
 A session ends 12 hours after sign-in. To end the current one earlier, sign out:
 
 ```sh

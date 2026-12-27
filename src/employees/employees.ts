@@ -84,13 +84,15 @@ export function findEmployeeByUsername(db: AppDatabase, username: string) {
     .get();
 }
 
-/** Expects details that `employeeDetails` has validated. */
-export async function createEmployee(
+/**
+ * Expects details that `employeeDetails` has validated. Takes the hash, so that
+ * the caller can check access after the slow hashing.
+ */
+export function createEmployee(
   db: AppDatabase,
-  { username, name, role, password }: EmployeeDetails,
-): Promise<Employee> {
-  const passwordHash = await hashPassword(password);
-
+  { username, name, role }: Omit<EmployeeDetails, "password">,
+  passwordHash: string,
+): Employee {
   const employee = db
     .insert(employees)
     .values({
@@ -159,8 +161,12 @@ export async function createAdministrator(
   db: AppDatabase,
   details: AdministratorDetails,
 ): Promise<Employee> {
-  const validDetails = parseInput(administratorDetails, details);
-  return createEmployee(db, { ...validDetails, role: "admin" });
+  const { username, name, password } = parseInput(
+    administratorDetails,
+    details,
+  );
+  const passwordHash = await hashPassword(password);
+  return createEmployee(db, { username, name, role: "admin" }, passwordHash);
 }
 
 /** Sets the hash whatever the current one is. */

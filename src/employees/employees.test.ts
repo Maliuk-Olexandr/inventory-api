@@ -1,6 +1,6 @@
-import request from "supertest";
 import { expect, test } from "vitest";
 import { createApp } from "../app.ts";
+import { signIn } from "../testing/app.ts";
 import { openTestDatabase } from "../testing/database.ts";
 import { createAdministrator } from "./employees.ts";
 
@@ -9,16 +9,6 @@ const details = {
   name: "Olena Koval",
   password: "correct horse",
 };
-
-function signIn(
-  db: ReturnType<typeof openTestDatabase>,
-  username: string,
-  password: string,
-) {
-  return request(createApp(db))
-    .post("/auth/login")
-    .send({ username, password });
-}
 
 test("stores the username in lowercase", async () => {
   const administrator = await createAdministrator(openTestDatabase(), {
@@ -39,7 +29,9 @@ test("creates another administrator when employees already exist", async () => {
 
   await createAdministrator(db, { ...details, username: "ivan" });
 
-  expect((await signIn(db, "ivan", details.password)).status).toBe(200);
+  expect(
+    (await signIn(createApp(db), { ...details, username: "ivan" })).status,
+  ).toBe(200);
 });
 
 test("refuses a username taken in another letter case and changes nothing", async () => {
@@ -54,8 +46,11 @@ test("refuses a username taken in another letter case and changes nothing", asyn
     }),
   ).rejects.toThrow('Username "olena" is already taken');
 
-  expect((await signIn(db, "olena", "correct horse")).status).toBe(200);
-  expect((await signIn(db, "olena", "another password")).status).toBe(401);
+  expect((await signIn(createApp(db), details)).status).toBe(200);
+  expect(
+    (await signIn(createApp(db), { ...details, password: "another password" }))
+      .status,
+  ).toBe(401);
 });
 
 test.each([
@@ -73,7 +68,7 @@ test.each([
 
   await expect(createAdministrator(db, input)).rejects.toThrow(`${field}: `);
 
-  expect((await signIn(db, input.username, input.password)).status).toBe(401);
+  expect((await signIn(createApp(db), input)).status).toBe(401);
 });
 
 test.each([
@@ -84,5 +79,5 @@ test.each([
 
   await createAdministrator(db, { ...details, ...valid });
 
-  expect((await signIn(db, valid.username, valid.password)).status).toBe(200);
+  expect((await signIn(createApp(db), valid)).status).toBe(200);
 });

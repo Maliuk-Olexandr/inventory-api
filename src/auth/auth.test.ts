@@ -1,35 +1,22 @@
 import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterEach, expect, test, vi } from "vitest";
-import { createApp } from "../app.ts";
 import { employees } from "../db/schema.ts";
 import { createAdministrator } from "../employees/employees.ts";
-import { openTestDatabase } from "../testing/database.ts";
-
-const credentials = { username: "olena", password: "correct horse" };
+import {
+  type App,
+  credentials,
+  getToken,
+  invalidCredentials,
+  sendBodyAfter,
+  setUp,
+  signIn,
+} from "../testing/app.ts";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-async function setUp() {
-  const db = openTestDatabase();
-  await createAdministrator(db, { ...credentials, name: "Olena Koval" });
-  return { db, app: createApp(db) };
-}
-
-type App = ReturnType<typeof createApp>;
-
-function signIn(app: App, body: object = credentials) {
-  return request(app).post("/auth/login").send(body);
-}
-
-async function getToken(app: App) {
-  const response = await signIn(app);
-  expect(response.status).toBe(200);
-  return response.body.token as string;
-}
 
 function getMe(app: App, token: string) {
   return request(app).get("/auth/me").auth(token, { type: "bearer" });
@@ -50,13 +37,6 @@ test("an administrator signs in and sees their own details", async () => {
     createdAt: expect.any(String),
   });
 });
-
-const invalidCredentials = {
-  error: {
-    code: "INVALID_CREDENTIALS",
-    message: "Invalid username or password",
-  },
-};
 
 const unauthorized = {
   error: { code: "UNAUTHORIZED", message: "Authentication required" },
@@ -365,6 +345,45 @@ test.each([8, 128])(
   },
 );
 
+test.each(["signs out", "is deactivated"])(
+  "a password change of an employee who %s before the body arrives responds 401 and changes nothing",
+  async (event) => {
+    const { app, db } = await setUp();
+    const ivan = { ...credentials, username: "ivan" };
+    await createAdministrator(db, { ...ivan, name: "Ivan Bondar" });
+    const olenaToken = await getToken(app);
+    const ivanToken = await getToken(app, ivan);
+    const setActive = async (active: boolean) => {
+      const response = await request(app)
+        .patch("/employees/2")
+        .auth(olenaToken, { type: "bearer" })
+        .send({ active });
+      expect(response.status).toBe(200);
+    };
+
+    const status = await sendBodyAfter(
+      app,
+      ivanToken,
+      {
+        method: "PUT",
+        path: "/auth/password",
+        body: { currentPassword: ivan.password, newPassword },
+      },
+      async () => {
+        if (event === "signs out") {
+          expect((await signOut(app, ivanToken)).status).toBe(204);
+        } else {
+          await setActive(false);
+        }
+      },
+    );
+
+    expect(status).toBe(401);
+    await setActive(true);
+    expect((await signIn(app, ivan)).status).toBe(200);
+  },
+);
+
 test("only one of two simultaneous password changes succeeds", async () => {
   const { app } = await setUp();
   const tokens = [await getToken(app), await getToken(app)];
@@ -419,7 +438,6 @@ test("a sign-in with the old password during a password change gives no lasting 
 
 test("a storekeeper changes their password and signs out", async () => {
   const { app, db } = await setUp();
-  // No endpoint creates storekeepers yet.
   db.update(employees).set({ role: "storekeeper" }).run();
   const token = await getToken(app);
 

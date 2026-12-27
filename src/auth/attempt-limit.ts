@@ -25,42 +25,56 @@ export function createAttemptLimit<Key extends string | number>() {
     }
   }
 
-  return {
-    /**
-     * Counts an attempt as failed until `reset` or `withdraw`, or throws a `429` error. Call
-     * it before the password check, so that simultaneous attempts count too.
-     */
-    start(key: Key) {
-      const now = Date.now();
-      const recent = (attemptTimes.get(key) ?? []).filter(
-        (time) => now - time < windowMs,
+  /** Counts an attempt as failed or throws a `429` error. */
+  function start(key: Key) {
+    const now = Date.now();
+    const recent = (attemptTimes.get(key) ?? []).filter(
+      (time) => now - time < windowMs,
+    );
+    if (recent.length >= maxFailedAttempts) {
+      throw new HttpError(
+        429,
+        "TOO_MANY_ATTEMPTS",
+        "Too many failed attempts, try again later",
       );
-      if (recent.length >= maxFailedAttempts) {
-        throw new HttpError(
-          429,
-          "TOO_MANY_ATTEMPTS",
-          "Too many failed attempts, try again later",
-        );
-      }
-      // Deleted first, because `set` alone would keep the old position.
-      attemptTimes.delete(key);
-      attemptTimes.set(key, [...recent, now]);
-      prune(now);
-    },
+    }
+    // Deleted first, because `set` alone would keep the old position.
+    attemptTimes.delete(key);
+    attemptTimes.set(key, [...recent, now]);
+    prune(now);
+  }
 
-    /** Forgets only the last attempt, after an error that is not its fault. */
-    withdraw(key: Key) {
-      const earlier = attemptTimes.get(key)?.slice(0, -1) ?? [];
-      if (earlier.length > 0) {
-        attemptTimes.set(key, earlier);
-      } else {
-        attemptTimes.delete(key);
-      }
-    },
-
-    /** Forgets the attempts after a correct password. */
-    reset(key: Key) {
+  /** Forgets only the last attempt. */
+  function withdraw(key: Key) {
+    const earlier = attemptTimes.get(key)?.slice(0, -1) ?? [];
+    if (earlier.length > 0) {
+      attemptTimes.set(key, earlier);
+    } else {
       attemptTimes.delete(key);
-    },
+    }
+  }
+
+  /**
+   * Runs a password check that throws an `HttpError` for a wrong password, or
+   * throws a `429` error without running it. Success forgets the attempts.
+   */
+  return async function limitAttempts<Result>(
+    key: Key,
+    checkPassword: () => Promise<Result>,
+  ): Promise<Result> {
+    // Counts as failed until the check ends, so that simultaneous attempts
+    // count too.
+    start(key);
+    try {
+      const result = await checkPassword();
+      attemptTimes.delete(key);
+      return result;
+    } catch (error) {
+      // A server error, such as an unavailable database, is not a wrong guess.
+      if (!(error instanceof HttpError)) {
+        withdraw(key);
+      }
+      throw error;
+    }
   };
 }

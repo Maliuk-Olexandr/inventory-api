@@ -1,6 +1,10 @@
-import express, { type Request, Router } from "express";
+import express, { type Request, type Response, Router } from "express";
 import { z } from "zod";
-import { requireAdministrator } from "../auth/auth.routes.ts";
+import {
+  recheckAdministrator,
+  requireAdministrator,
+  type SessionLocals,
+} from "../auth/auth.routes.ts";
 import { deleteAllSessions } from "../auth/sessions.ts";
 import type { AppDatabase } from "../db/database.ts";
 import { HttpError } from "../errors.ts";
@@ -43,9 +47,12 @@ export function employeeRoutes(db: AppDatabase) {
     "/employees",
     requireAdministrator,
     express.json(),
-    async (req, res) => {
+    async (req, res: Response<Employee, SessionLocals>) => {
       const details = parseInput(employeeDetails, req.body);
-      res.status(201).json(await createEmployee(db, details));
+      const passwordHash = await hashPassword(details.password);
+
+      recheckAdministrator(db, res);
+      res.status(201).json(createEmployee(db, details, passwordHash));
     },
   );
 
@@ -61,13 +68,14 @@ export function employeeRoutes(db: AppDatabase) {
     "/employees/:id",
     requireAdministrator,
     express.json(),
-    (req: Request<{ id: string }>, res) => {
+    (req: Request<{ id: string }>, res: Response<Employee, SessionLocals>) => {
       const changes = parseInput(employeeChanges, req.body);
 
       // Immediate, so that nothing changes between the check for another
       // administrator and the update.
       const employee = db.transaction(
         () => {
+          recheckAdministrator(db, res);
           const updated = updateEmployee(
             db,
             getEmployee(db, req.params.id),
@@ -88,12 +96,16 @@ export function employeeRoutes(db: AppDatabase) {
     "/employees/:id/password",
     requireAdministrator,
     express.json(),
-    async (req: Request<{ id: string }>, res) => {
+    async (
+      req: Request<{ id: string }>,
+      res: Response<unknown, SessionLocals>,
+    ) => {
       const { password } = parseInput(passwordBody, req.body);
       const { id } = getEmployee(db, req.params.id);
       const passwordHash = await hashPassword(password);
 
       db.transaction(() => {
+        recheckAdministrator(db, res);
         setPasswordHash(db, id, passwordHash);
         deleteAllSessions(db, id);
       });
