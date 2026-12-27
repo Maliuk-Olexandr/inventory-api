@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import express, { type RequestHandler, type Response, Router } from "express";
 import { z } from "zod";
 import type { AppDatabase } from "../db/database.ts";
@@ -58,34 +59,54 @@ export function requireSession(
   };
 }
 
+// Ignores letter case, like `findEmployeeByUsername`. Hashed because sign-in
+// accepts usernames of any length, and the attempt limit keeps them in memory.
+function hashUsername(username: string) {
+  return createHash("sha256").update(username.toLowerCase()).digest("hex");
+}
+
 export function loginRoutes(db: AppDatabase) {
   const router = Router();
+  const attemptLimit = createAttemptLimit<string>();
 
   router.post("/auth/login", express.json(), async (req, res) => {
     const { username, password } = parseInput(loginBody, req.body);
 
-    const employee = findEmployeeByUsername(db, username);
+    const attemptKey = hashUsername(username);
+    attemptLimit.start(attemptKey);
 
-    // The password is checked in every case, so that the response time does not
-    // reveal which usernames exist or are deactivated.
-    const passwordMatches = await verifyPassword(
-      password,
-      employee?.passwordHash,
-    );
-    // The password may have been changed during the check, which ended the
-    // sessions that existed then. The old password must not start a new one.
-    const passwordIsCurrent =
-      findEmployeeByUsername(db, username)?.passwordHash ===
-      employee?.passwordHash;
-    if (!employee?.active || !passwordMatches || !passwordIsCurrent) {
-      throw new HttpError(
-        401,
-        "INVALID_CREDENTIALS",
-        "Invalid username or password",
+    try {
+      const employee = findEmployeeByUsername(db, username);
+
+      // The password is checked in every case, so that the response time does not
+      // reveal which usernames exist or are deactivated.
+      const passwordMatches = await verifyPassword(
+        password,
+        employee?.passwordHash,
       );
-    }
+      // The password may have been changed during the check, which ended the
+      // sessions that existed then. The old password must not start a new one.
+      const passwordIsCurrent =
+        findEmployeeByUsername(db, username)?.passwordHash ===
+        employee?.passwordHash;
+      if (!employee?.active || !passwordMatches || !passwordIsCurrent) {
+        throw new HttpError(
+          401,
+          "INVALID_CREDENTIALS",
+          "Invalid username or password",
+        );
+      }
 
-    res.json({ token: createSession(db, employee.id) });
+      const token = createSession(db, employee.id);
+      attemptLimit.reset(attemptKey);
+      res.json({ token });
+    } catch (error) {
+      // A server error, such as an unavailable database, is not a wrong guess.
+      if (!(error instanceof HttpError)) {
+        attemptLimit.withdraw(attemptKey);
+      }
+      throw error;
+    }
   });
 
   return router;
@@ -93,7 +114,7 @@ export function loginRoutes(db: AppDatabase) {
 
 export function authRoutes(db: AppDatabase) {
   const router = Router();
-  const attemptLimit = createAttemptLimit();
+  const attemptLimit = createAttemptLimit<number>();
 
   router.get("/auth/me", (_req, res: Response<Employee, SessionLocals>) => {
     res.json(res.locals.employee);
@@ -116,14 +137,20 @@ export function authRoutes(db: AppDatabase) {
 
       attemptLimit.start(employee.id);
 
-      const currentHash = findEmployeeByUsername(
-        db,
-        employee.username,
-      )?.passwordHash;
-      if (
-        !currentHash ||
-        !(await verifyPassword(currentPassword, currentHash))
-      ) {
+      let currentHash: string | undefined;
+      let passwordMatches: boolean;
+      try {
+        currentHash = findEmployeeByUsername(
+          db,
+          employee.username,
+        )?.passwordHash;
+        passwordMatches = await verifyPassword(currentPassword, currentHash);
+      } catch (error) {
+        // A server error, such as an unavailable database, is not a wrong guess.
+        attemptLimit.withdraw(employee.id);
+        throw error;
+      }
+      if (!currentHash || !passwordMatches) {
         throw wrongPassword();
       }
       attemptLimit.reset(employee.id);

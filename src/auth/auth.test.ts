@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterEach, expect, test, vi } from "vitest";
 import { createApp } from "../app.ts";
@@ -9,6 +10,7 @@ const credentials = { username: "olena", password: "correct horse" };
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 async function setUp() {
@@ -407,7 +409,8 @@ test("a sign-in with the old password during a password change gives no lasting 
 
   expect((await change).status).toBe(204);
   for (const { status, body } of await Promise.all(signIns)) {
-    expect([200, 401]).toContain(status);
+    // 429 if too many sign-ins were being checked at once.
+    expect([200, 401, 429]).toContain(status);
     if (status === 200) {
       expect((await getMe(app, body.token)).status).toBe(401);
     }
@@ -429,6 +432,13 @@ test("a storekeeper changes their password and signs out", async () => {
   expect((await signOut(app, token)).status).toBe(204);
 });
 
+const tooManyAttempts = {
+  error: {
+    code: "TOO_MANY_ATTEMPTS",
+    message: "Too many failed attempts, try again later",
+  },
+};
+
 const guess = { currentPassword: "wrong", newPassword };
 const validChange = { currentPassword: credentials.password, newPassword };
 
@@ -449,12 +459,7 @@ test("after 5 wrong current passwords a change responds 429 until 15 minutes pas
   const limited = await changePassword(app, otherToken, validChange);
 
   expect(limited.status).toBe(429);
-  expect(limited.body).toEqual({
-    error: {
-      code: "TOO_MANY_ATTEMPTS",
-      message: "Too many failed attempts, try again later",
-    },
-  });
+  expect(limited.body).toEqual(tooManyAttempts);
   expect((await signIn(app)).status).toBe(200);
 
   vi.setSystemTime(new Date("2026-01-01T08:15:00Z"));
@@ -492,4 +497,114 @@ test("simultaneous wrong current passwords do not bypass the limit", async () =>
 
   const statuses = responses.map(({ status }) => status).sort();
   expect(statuses).toEqual([403, 403, 403, 403, 403, 429, 429, 429]);
+});
+
+async function failSignIn(app: App, username: string, times: number) {
+  for (let i = 0; i < times; i++) {
+    const response = await signIn(app, { username, password: "wrong" });
+    expect(response.status).toBe(401);
+  }
+}
+
+test.each([
+  ["an existing", credentials.username, 200],
+  ["an unknown", "nobody", 401],
+])(
+  "after 5 failed sign-ins %s username responds 429 until 15 minutes after the first",
+  async (_case, username, statusAfterwards) => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-01-01T08:00:00Z"),
+    });
+    const { app } = await setUp();
+    await failSignIn(app, username, 1);
+    vi.setSystemTime(new Date("2026-01-01T08:10:00Z"));
+    await failSignIn(app, username, 4);
+
+    vi.setSystemTime(new Date("2026-01-01T08:14:59Z"));
+    const limited = await signIn(app, { ...credentials, username });
+
+    expect(limited.status).toBe(429);
+    expect(limited.body).toEqual(tooManyAttempts);
+
+    vi.setSystemTime(new Date("2026-01-01T08:15:00Z"));
+    const afterwards = await signIn(app, { ...credentials, username });
+
+    expect(afterwards.status).toBe(statusAfterwards);
+  },
+);
+
+test("failed sign-ins count together whatever the letter case of the username", async () => {
+  const { app } = await setUp();
+  await failSignIn(app, "olena", 3);
+  await failSignIn(app, "OLena", 2);
+
+  expect((await signIn(app)).status).toBe(429);
+  expect(
+    (await signIn(app, { ...credentials, username: "OLENA" })).status,
+  ).toBe(429);
+});
+
+test("a successful sign-in resets the failed sign-ins", async () => {
+  const { app } = await setUp();
+  await failSignIn(app, "olena", 4);
+
+  expect((await signIn(app)).status).toBe(200);
+
+  await failSignIn(app, "olena", 5);
+});
+
+test("failed sign-ins do not limit another username", async () => {
+  const { app } = await setUp();
+  await failSignIn(app, "ivan", 5);
+
+  expect((await signIn(app)).status).toBe(200);
+});
+
+test("simultaneous failed sign-ins do not bypass the limit", async () => {
+  const { app } = await setUp();
+
+  const responses = await Promise.all(
+    Array.from({ length: 8 }, () =>
+      signIn(app, { ...credentials, password: "wrong" }),
+    ),
+  );
+
+  const statuses = responses.map(({ status }) => status).sort();
+  expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429, 429]);
+});
+
+test.each(["employees", "sessions"])(
+  "a sign-in that fails without the %s table does not change the failed sign-ins",
+  async (table) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { app, db } = await setUp();
+    await failSignIn(app, "olena", 4);
+
+    db.run(sql`ALTER TABLE ${sql.identifier(table)} RENAME TO unavailable`);
+    for (let i = 0; i < 3; i++) {
+      expect((await signIn(app)).status).toBe(500);
+    }
+    db.run(sql`ALTER TABLE unavailable RENAME TO ${sql.identifier(table)}`);
+
+    await failSignIn(app, "olena", 1);
+    expect((await signIn(app)).status).toBe(429);
+  },
+);
+
+test("a password change that fails with a server error does not change the failed attempts", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { app, db } = await setUp();
+  const token = await getToken(app);
+  await guessPassword(app, token, 4);
+
+  // The session check does not read this column, the password check does.
+  db.run(sql`ALTER TABLE employees RENAME COLUMN password_hash TO unavailable`);
+  for (let i = 0; i < 3; i++) {
+    expect((await changePassword(app, token, validChange)).status).toBe(500);
+  }
+  db.run(sql`ALTER TABLE employees RENAME COLUMN unavailable TO password_hash`);
+
+  await guessPassword(app, token, 1);
+  expect((await changePassword(app, token, validChange)).status).toBe(429);
 });

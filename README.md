@@ -50,6 +50,8 @@ The response is `{"token":"..."}`. Send the token with each request, for example
 curl http://localhost:3000/auth/me -H "Authorization: Bearer <token>"
 ```
 
+After 5 failed sign-ins for one username within 15 minutes, sign-in with it responds with `429`, even with the correct password, until 15 minutes have passed since the first of them. A successful sign-in or a server restart resets the count.
+
 A session ends 12 hours after sign-in. To end the current one earlier, sign out:
 
 ```sh
