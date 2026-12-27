@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { HttpError } from "./errors.ts";
 
 /** Describes every problem in one line, such as `name: Invalid input`. */
@@ -19,7 +19,15 @@ export function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
   return result.data;
 }
 
+const positiveNumberPattern = /^[1-9]\d*$/;
+
 /** Returns the id in a URL, or `undefined` for other text, such as `1.0`. */
 export function parseId(text: string): number | undefined {
-  return /^[1-9]\d*$/.test(text) ? Number(text) : undefined;
+  return positiveNumberPattern.test(text) ? Number(text) : undefined;
 }
+
+/** A positive whole number in a URL query, where every value is text. */
+export const queryNumber = z
+  .string()
+  .regex(positiveNumberPattern, "Must be a positive whole number")
+  .transform(Number);

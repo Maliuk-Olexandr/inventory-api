@@ -48,6 +48,10 @@ _Avoid_: Delivery, arrival, income
 A movement that takes a product out of the warehouse for any reason, such as a sale, damage or loss.
 _Avoid_: Write-off, issue, expense
 
+**History**:
+All movements of one product, newest first. It explains the stock level and is empty for a product without movements.
+_Avoid_: Log, journal, audit trail
+
 **Stock level**:
 The quantity of a product that is in the warehouse now. It is never negative.
 _Avoid_: Balance, remainder, availability

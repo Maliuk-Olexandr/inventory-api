@@ -3,7 +3,13 @@ import { recheckSession, type SessionLocals } from "../auth/auth.routes.ts";
 import type { AppDatabase } from "../db/database.ts";
 import { getProduct } from "../products/products.routes.ts";
 import { parseInput } from "../validation.ts";
-import { type Movement, movementDetails, recordMovement } from "./movements.ts";
+import {
+  historyPage,
+  listMovements,
+  type Movement,
+  movementDetails,
+  recordMovement,
+} from "./movements.ts";
 
 export function movementRoutes(db: AppDatabase) {
   const router = Router();
@@ -37,6 +43,15 @@ export function movementRoutes(db: AppDatabase) {
       },
     );
   }
+
+  router.get(
+    "/products/:id/movements",
+    (req: Request<{ id: string }>, res: Response<Movement[]>) => {
+      const page = parseInput(historyPage, req.query);
+      const product = getProduct(db, req.params.id);
+      res.json(listMovements(db, product, page));
+    },
+  );
 
   return router;
 }

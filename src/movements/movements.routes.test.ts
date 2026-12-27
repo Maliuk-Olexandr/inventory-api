@@ -2,14 +2,18 @@ import request from "supertest";
 import { expect, test } from "vitest";
 import { type App, sendBodyAfter, setUpBothRoles } from "../testing/app.ts";
 
+function addProduct(app: App, token: string, sku: string) {
+  return request(app)
+    .post("/products")
+    .auth(token, { type: "bearer" })
+    .send({ name: "Green tea", sku, unit: "pcs" })
+    .expect(201);
+}
+
 /** Signs in both roles and adds the product 1, which has no movements. */
 async function setUp() {
   const context = await setUpBothRoles();
-  await request(context.app)
-    .post("/products")
-    .auth(context.admin, { type: "bearer" })
-    .send({ name: "Green tea", sku: "tea-1", unit: "pcs" })
-    .expect(201);
+  await addProduct(context.app, context.admin, "tea-1");
   return context;
 }
 
@@ -133,11 +137,7 @@ test("simultaneous withdrawals succeed only as far as the stock level allows", a
 test("the list shows the stock level of each product from its own movements", async () => {
   const { app, admin } = await setUp();
   for (const sku of ["tea-2", "tea-3"]) {
-    await request(app)
-      .post("/products")
-      .auth(admin, { type: "bearer" })
-      .send({ name: "Black tea", sku, unit: "g" })
-      .expect(201);
+    await addProduct(app, admin, sku);
   }
   await record(app, admin, "receipts", { quantity: 10 }, 1);
   await record(app, admin, "receipts", { quantity: 7 }, 3);
@@ -283,5 +283,180 @@ test.each(["receipts", "withdrawals"] as const)(
 
     expect(status).toBe(401);
     expect(await getStockLevel(app, admin)).toBe(5);
+  },
+);
+
+function getHistory(
+  app: App,
+  token: string,
+  query = "",
+  productId: string | number = 1,
+) {
+  return request(app)
+    .get(`/products/${productId}/movements${query}`)
+    .auth(token, { type: "bearer" });
+}
+
+test.each(["admin", "storekeeper"] as const)(
+  "an employee with the role %s views the history of one product, newest first",
+  async (role) => {
+    const { app, admin, storekeeper, [role]: token } = await setUp();
+    await addProduct(app, admin, "tea-2");
+    const receipt = await record(app, admin, "receipts", {
+      quantity: 10,
+      comment: "Initial stock",
+    });
+    await record(app, admin, "receipts", { quantity: 7 }, 2);
+    const withdrawal = await record(app, storekeeper, "withdrawals", {
+      quantity: 4,
+    });
+
+    const response = await getHistory(app, token);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual([withdrawal.body, receipt.body]);
+    expect(response.body).toMatchObject([
+      { id: 3, employee: employees.storekeeper },
+      { id: 1, employee: employees.admin },
+    ]);
+  },
+);
+
+/** Records receipts with the ids from 1 to `count`. */
+async function recordReceipts(app: App, token: string, count: number) {
+  for (let quantity = 1; quantity <= count; quantity++) {
+    await record(app, token, "receipts", { quantity }).expect(201);
+  }
+}
+
+function getIds(response: { body: { id: number }[] }) {
+  return response.body.map(({ id }) => id);
+}
+
+test("the history has 50 movements by default and up to 200 with a limit", async () => {
+  const { app, storekeeper } = await setUp();
+  await recordReceipts(app, storekeeper, 201);
+
+  const byDefault = await getHistory(app, storekeeper);
+  const one = await getHistory(app, storekeeper, "?limit=1");
+  const most = await getHistory(app, storekeeper, "?limit=200");
+
+  expect(byDefault.body).toHaveLength(50);
+  expect(getIds(byDefault)[0]).toBe(201);
+  expect(getIds(one)).toEqual([201]);
+  expect(most.body).toHaveLength(200);
+  expect(getIds(most).at(-1)).toBe(2);
+});
+
+test("the id of the last movement leads through the whole history without gaps or repeats", async () => {
+  const { app, admin, storekeeper } = await setUp();
+  await addProduct(app, admin, "tea-2");
+  // The odd ids belong to the product 1.
+  for (const productId of [1, 2, 1, 2, 1, 2, 1, 2, 1]) {
+    await record(app, admin, "receipts", { quantity: 1 }, productId);
+  }
+
+  const first = await getHistory(app, storekeeper, "?limit=2");
+  // A new movement does not shift the next pages.
+  await record(app, admin, "receipts", { quantity: 1 });
+  const second = await getHistory(app, storekeeper, "?limit=2&before=7");
+  const third = await getHistory(app, storekeeper, "?limit=2&before=3");
+  const end = await getHistory(app, storekeeper, "?limit=2&before=1");
+
+  expect(getIds(first)).toEqual([9, 7]);
+  expect(getIds(second)).toEqual([5, 3]);
+  expect(getIds(third)).toEqual([1]);
+  expect(end.status).toBe(200);
+  expect(end.body).toEqual([]);
+});
+
+test.each([
+  ["limit=0", "limit: "],
+  ["limit=201", "limit: "],
+  ["limit=-1", "limit: "],
+  ["limit=1.5", "limit: "],
+  ["limit=ten", "limit: "],
+  ["limit=", "limit: "],
+  ["limit=1&limit=2", "limit: "],
+  ["before=0", "before: "],
+  ["before=-1", "before: "],
+  ["before=1.5", "before: "],
+  ["before=last", "before: "],
+  ["before=", "before: "],
+  ["before=1&before=2", "before: "],
+  ["before=99999999999999999999", "before: "],
+])("the history with ?%s responds 400", async (query, message) => {
+  const { app, storekeeper } = await setUp();
+
+  const response = await getHistory(app, storekeeper, `?${query}`);
+
+  expect(response.status).toBe(400);
+  expect(response.body).toEqual({
+    error: { code: "BAD_REQUEST", message: expect.stringContaining(message) },
+  });
+});
+
+test("the history of a product without movements is empty", async () => {
+  const { app, storekeeper } = await setUp();
+
+  const response = await getHistory(app, storekeeper);
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual([]);
+});
+
+test("the history of a product that does not exist responds 404", async () => {
+  const { app, storekeeper } = await setUp();
+
+  for (const id of ["2", "tea-1"]) {
+    const response = await getHistory(app, storekeeper, "", id);
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({
+      error: { code: "PRODUCT_NOT_FOUND", message: "Product not found" },
+    });
+  }
+});
+
+test("the history without a valid session responds 401", async () => {
+  const { app } = await setUp();
+
+  const response = await getHistory(app, "wrong");
+
+  expect(response.status).toBe(401);
+  expect(response.body.error.code).toBe("UNAUTHORIZED");
+});
+
+test("the history shows a deactivated employee with their current name", async () => {
+  const { app, admin, storekeeper } = await setUp();
+  await record(app, storekeeper, "receipts", { quantity: 1 }).expect(201);
+  await request(app)
+    .patch("/employees/2")
+    .auth(admin, { type: "bearer" })
+    .send({ name: "Ivan Melnyk", active: false })
+    .expect(200);
+
+  const response = await getHistory(app, admin);
+
+  expect(response.body).toMatchObject([
+    { id: 1, employee: { id: 2, name: "Ivan Melnyk" } },
+  ]);
+});
+
+test.each(["put", "patch", "delete"] as const)(
+  "%s does not change or delete movements",
+  async (method) => {
+    const { app, admin } = await setUp();
+    const receipt = await record(app, admin, "receipts", { quantity: 5 });
+
+    for (const path of ["/products/1/movements", "/products/1/movements/1"]) {
+      const response = await request(app)
+        [method](path)
+        .auth(admin, { type: "bearer" })
+        .send({ quantity: 1 });
+
+      expect(response.status).toBe(404);
+    }
+    expect((await getHistory(app, admin)).body).toEqual([receipt.body]);
   },
 );

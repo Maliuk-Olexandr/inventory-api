@@ -139,10 +139,11 @@ Every product in a response has `stockLevel`, the quantity that is in the wareho
 
 A receipt brings a product into the warehouse and a withdrawal takes it out for any reason, such as a sale, damage or loss. Both roles can use these endpoints.
 
-| Endpoint                         | Description         |
-| -------------------------------- | ------------------- |
-| `POST /products/:id/receipts`    | Record a receipt    |
-| `POST /products/:id/withdrawals` | Record a withdrawal |
+| Endpoint                         | Description                      |
+| -------------------------------- | -------------------------------- |
+| `POST /products/:id/receipts`    | Record a receipt                 |
+| `POST /products/:id/withdrawals` | Record a withdrawal              |
+| `GET /products/:id/movements`    | View the movements, newest first |
 
 ```sh
 curl http://localhost:3000/products/1/withdrawals \
@@ -151,7 +152,7 @@ curl http://localhost:3000/products/1/withdrawals \
   -d '{"quantity":2,"comment":"Damaged packaging"}'
 ```
 
-The quantity is a whole number from 1 to 1,000,000 in the unit of the product. The comment is optional and has up to 500 characters. Both endpoints respond with `201` and the movement:
+The quantity is a whole number from 1 to 1,000,000 in the unit of the product. The comment is optional and has up to 500 characters. Recording responds with `201` and the movement:
 
 ```json
 {
@@ -165,6 +166,15 @@ The quantity is a whole number from 1 to 1,000,000 in the unit of the product. T
 ```
 
 The server sets the time, and the employee is always the one who is signed in. An unknown product responds with `404`. A withdrawal larger than the stock level responds with `409` and the code `INSUFFICIENT_STOCK`, and the message states the current stock level.
+
+**History.** The history of a product is an array of its movements in the same form, and it is empty if there are none. The employee is shown with their current name, even after they are deactivated.
+
+```sh
+curl "http://localhost:3000/products/1/movements?limit=20&before=57" \
+  -H "Authorization: Bearer <token>"
+```
+
+`limit` is the largest number of movements to return, from 1 to 200, and is 50 by default. `before` is the id of a movement, and only older ones are returned. To get the next page, send the id of the last movement you received as `before`. The history ends when the response is an empty array. An invalid `limit` or `before` responds with `400`, and an unknown product with `404`.
 
 **Initial stock.** To start using the system, add each product and record the quantity that is already in the warehouse as a receipt, for example with the comment `Initial stock`.
 

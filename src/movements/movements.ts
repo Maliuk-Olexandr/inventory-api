@@ -1,9 +1,11 @@
+import { and, desc, eq, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/database.ts";
-import { movements } from "../db/schema.ts";
+import { employees, movements } from "../db/schema.ts";
 import type { Employee } from "../employees/employees.ts";
 import { HttpError } from "../errors.ts";
 import type { Product } from "../products/products.ts";
+import { queryNumber } from "../validation.ts";
 
 type MovementRow = typeof movements.$inferSelect;
 
@@ -17,6 +19,28 @@ export const movementDetails = z.object({
 });
 
 export type MovementDetails = z.output<typeof movementDetails>;
+
+export const historyPage = z.object({
+  limit: queryNumber.pipe(z.int().max(200)).default(50),
+  before: queryNumber.pipe(z.int()).optional(),
+});
+
+export type HistoryPage = z.output<typeof historyPage>;
+
+/** Selects movements together with the employees who recorded them. */
+function selectMovements(db: AppDatabase) {
+  return db
+    .select({
+      id: movements.id,
+      type: movements.type,
+      quantity: movements.quantity,
+      comment: movements.comment,
+      createdAt: movements.createdAt,
+      employee: { id: employees.id, name: employees.name },
+    })
+    .from(movements)
+    .innerJoin(employees, eq(employees.id, movements.employeeId));
+}
 
 /**
  * Throws a `409` error and records nothing if a withdrawal is larger than the
@@ -39,7 +63,7 @@ export function recordMovement(
     );
   }
 
-  const { productId, employeeId, ...movement } = db
+  const { id } = db
     .insert(movements)
     .values({
       productId: product.id,
@@ -50,7 +74,30 @@ export function recordMovement(
       comment: comment || null,
       createdAt: new Date(),
     })
-    .returning()
+    .returning({ id: movements.id })
     .get();
-  return { ...movement, employee: { id: employee.id, name: employee.name } };
+  // The movement was just added, so it exists.
+  return selectMovements(db).where(eq(movements.id, id)).get() as Movement;
+}
+
+/**
+ * Returns up to `limit` movements of a product, newest first. With `before`,
+ * only those older than the movement with this id. Ids only grow, so they give
+ * the order even within one millisecond.
+ */
+export function listMovements(
+  db: AppDatabase,
+  product: Product,
+  { limit, before }: HistoryPage,
+): Movement[] {
+  return selectMovements(db)
+    .where(
+      and(
+        eq(movements.productId, product.id),
+        before === undefined ? undefined : lt(movements.id, before),
+      ),
+    )
+    .orderBy(desc(movements.id))
+    .limit(limit)
+    .all();
 }
