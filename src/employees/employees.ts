@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/database.ts";
 import { employees } from "../db/schema.ts";
@@ -36,6 +36,20 @@ export const employeeDetails = z.object({
 });
 
 export type EmployeeDetails = z.output<typeof employeeDetails>;
+
+/** Strict, so that an attempt to change the username is not silently ignored. */
+export const employeeChanges = z
+  .strictObject({
+    name: employeeDetails.shape.name,
+    role: employeeDetails.shape.role,
+    active: z.boolean(),
+  })
+  .partial()
+  .refine((changes) => Object.keys(changes).length > 0, {
+    message: "Must have at least one of: name, role, active",
+  });
+
+export type EmployeeChanges = z.output<typeof employeeChanges>;
 
 const administratorDetails = employeeDetails.omit({ role: true });
 
@@ -100,6 +114,46 @@ export async function createEmployee(
   return employee;
 }
 
+/**
+ * Throws a `409` error and changes nothing if no active administrator would
+ * remain. Expects changes that `employeeChanges` has validated. Call it in an
+ * immediate transaction that also ends the sessions of a deactivated employee.
+ */
+export function updateEmployee(
+  db: AppDatabase,
+  employee: Employee,
+  changes: EmployeeChanges,
+): Employee {
+  const updated = { ...employee, ...changes };
+  const staysAdministrator = updated.active && updated.role === "admin";
+  if (!staysAdministrator && !hasOtherAdministrator(db, employee.id)) {
+    throw new HttpError(
+      409,
+      "LAST_ADMINISTRATOR",
+      "The last active administrator must stay active and keep the role",
+    );
+  }
+
+  db.update(employees).set(changes).where(eq(employees.id, employee.id)).run();
+  return updated;
+}
+
+/** Whether an active administrator other than this employee exists. */
+function hasOtherAdministrator(db: AppDatabase, employeeId: number) {
+  const administrator = db
+    .select({ id: employees.id })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.role, "admin"),
+        eq(employees.active, true),
+        ne(employees.id, employeeId),
+      ),
+    )
+    .get();
+  return administrator !== undefined;
+}
+
 /** Works at any time, so that lost access can be recovered on the server. */
 export async function createAdministrator(
   db: AppDatabase,
@@ -107,6 +161,18 @@ export async function createAdministrator(
 ): Promise<Employee> {
   const validDetails = parseInput(administratorDetails, details);
   return createEmployee(db, { ...validDetails, role: "admin" });
+}
+
+/** Sets the hash whatever the current one is. */
+export function setPasswordHash(
+  db: AppDatabase,
+  employeeId: number,
+  newHash: string,
+) {
+  db.update(employees)
+    .set({ passwordHash: newHash })
+    .where(eq(employees.id, employeeId))
+    .run();
 }
 
 /** Returns `false` and changes nothing if `currentHash` is no longer current. */

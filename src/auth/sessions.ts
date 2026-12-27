@@ -54,6 +54,28 @@ export function deleteSession(db: AppDatabase, token: string) {
     .run();
 }
 
+// By employee id. Memory is enough: a restart also stops the sign-ins in
+// progress, which are all that this protects against.
+const revocationCounts = new WeakMap<AppDatabase, Map<number, number>>();
+
+/**
+ * How many times `deleteAllSessions` ran for the employee. A sign-in compares it
+ * before and after the password check, because an employee who is deactivated
+ * and activated again in between looks unchanged.
+ */
+export function countRevocations(db: AppDatabase, employeeId: number) {
+  return revocationCounts.get(db)?.get(employeeId) ?? 0;
+}
+
+/** Ends every session of the employee, and their sign-ins in progress. */
+export function deleteAllSessions(db: AppDatabase, employeeId: number) {
+  const counts = revocationCounts.get(db) ?? new Map<number, number>();
+  counts.set(employeeId, (counts.get(employeeId) ?? 0) + 1);
+  revocationCounts.set(db, counts);
+
+  db.delete(sessions).where(eq(sessions.employeeId, employeeId)).run();
+}
+
 /** Ends every session of the employee except the one with this token. */
 export function deleteOtherSessions(
   db: AppDatabase,

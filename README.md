@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small store. Employees can sign in and administrators can add and view employees; there is no stock management yet.
+Inventory API for a small store. Employees can sign in and administrators can manage employees; there is no stock management yet.
 
 Stack: TypeScript, Express, Drizzle ORM and SQLite.
 
@@ -75,11 +75,13 @@ Both respond with `204`. A wrong current password responds with `403`. After 5 w
 
 Only administrators can use these endpoints. A storekeeper gets `403`.
 
-| Endpoint             | Description                                      |
-| -------------------- | ------------------------------------------------ |
-| `POST /employees`    | Add an employee, who can sign in straight away   |
-| `GET /employees`     | List all employees, including deactivated ones   |
-| `GET /employees/:id` | View one employee, or get `404` if there is none |
+| Endpoint                      | Description                                      |
+| ----------------------------- | ------------------------------------------------ |
+| `POST /employees`             | Add an employee, who can sign in straight away   |
+| `GET /employees`              | List all employees, including deactivated ones   |
+| `GET /employees/:id`          | View one employee, or get `404` if there is none |
+| `PATCH /employees/:id`        | Change the name, role or active state            |
+| `PUT /employees/:id/password` | Set a new password and end all their sessions    |
 
 ```sh
 curl http://localhost:3000/employees \
@@ -89,6 +91,26 @@ curl http://localhost:3000/employees \
 ```
 
 The role is `admin` or `storekeeper`. A username has 3–32 characters: Latin letters, digits, `.`, `_` and `-`. It is stored in lowercase, and one that is taken in any letter case responds with `409`. A name has 1–100 characters. A password has 8–128 characters.
+
+To change an employee, send only the fields to change: `name`, `role` or `active`. Any other field, including `username`, responds with `400`. A role change applies from the employee's next request.
+
+```sh
+curl -X PATCH http://localhost:3000/employees/2 \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"active":false}'
+```
+
+Employees cannot be deleted, only deactivated. This ends all their sessions and blocks sign-in until `{"active":true}` activates them again. Deactivating or demoting the last active administrator responds with `409`.
+
+Reset a forgotten or leaked password. This responds with `204`:
+
+```sh
+curl -X PUT http://localhost:3000/employees/2/password \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"password":"new password"}'
+```
 
 ## Configuration
 

@@ -13,6 +13,7 @@ import { HttpError } from "../errors.ts";
 import { parseInput } from "../validation.ts";
 import { createAttemptLimit } from "./attempt-limit.ts";
 import {
+  countRevocations,
   createSession,
   deleteOtherSessions,
   deleteSession,
@@ -94,6 +95,7 @@ export function loginRoutes(db: AppDatabase) {
 
     try {
       const employee = findEmployeeByUsername(db, username);
+      const revocations = employee && countRevocations(db, employee.id);
 
       // The password is checked in every case, so that the response time does not
       // reveal which usernames exist or are deactivated.
@@ -101,12 +103,19 @@ export function loginRoutes(db: AppDatabase) {
         password,
         employee?.passwordHash,
       );
-      // The password may have been changed during the check, which ended the
-      // sessions that existed then. The old password must not start a new one.
+      // The password may have been changed or the employee deactivated during
+      // the check, which ended the sessions that existed then. This sign-in must
+      // not start a new one.
+      const current = findEmployeeByUsername(db, username);
       const passwordIsCurrent =
-        findEmployeeByUsername(db, username)?.passwordHash ===
-        employee?.passwordHash;
-      if (!employee?.active || !passwordMatches || !passwordIsCurrent) {
+        current?.passwordHash === employee?.passwordHash;
+      if (
+        !employee?.active ||
+        !current?.active ||
+        !passwordMatches ||
+        !passwordIsCurrent ||
+        countRevocations(db, employee.id) !== revocations
+      ) {
         throw new HttpError(
           401,
           "INVALID_CREDENTIALS",

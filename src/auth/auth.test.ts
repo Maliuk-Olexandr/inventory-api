@@ -85,7 +85,7 @@ test("an unknown username and a wrong password get the same 401", async () => {
 test("a deactivated employee gets the same 401 and loses access", async () => {
   const { app, db } = await setUp();
   const token = await getToken(app);
-  // No endpoint deactivates employees yet.
+  // Directly, because the API refuses to deactivate the last administrator.
   db.update(employees).set({ active: false }).run();
 
   const response = await signIn(app);
