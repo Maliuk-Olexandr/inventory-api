@@ -50,7 +50,22 @@ The response is `{"token":"..."}`. Send the token with each request, for example
 curl http://localhost:3000/auth/me -H "Authorization: Bearer <token>"
 ```
 
-A session ends 12 hours after sign-in.
+A session ends 12 hours after sign-in. To end the current one earlier, sign out:
+
+```sh
+curl -X POST http://localhost:3000/auth/logout -H "Authorization: Bearer <token>"
+```
+
+Change your own password with the current one and a new one of 8–128 characters. This ends your other sessions and keeps the current one:
+
+```sh
+curl -X PUT http://localhost:3000/auth/password \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"currentPassword":"your password","newPassword":"your new password"}'
+```
+
+Both respond with `204`. A wrong current password responds with `403`. After 5 wrong ones within 15 minutes, password changes respond with `429`, even with the correct password, until 15 minutes have passed since the first of them.
 
 **Use HTTPS for anything beyond a local machine.** The server itself uses plain HTTP, so passwords and tokens can be intercepted. Put it behind a reverse proxy that handles HTTPS.
 
@@ -91,7 +106,7 @@ src/
 ├── config.ts        Reads and validates environment variables
 ├── errors.ts        JSON error responses
 ├── validation.ts    Input validation
-├── auth/            Sign-in, sessions and GET /auth/me
+├── auth/            Sign-in, sign-out, sessions, GET /auth/me and password change
 ├── db/              Database connection and Drizzle schema
 ├── employees/       Employees and password hashing
 ├── health/          GET /health

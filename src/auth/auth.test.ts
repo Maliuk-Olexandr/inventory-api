@@ -96,6 +96,8 @@ test("a deactivated employee gets the same 401 and loses access", async () => {
 test.each([
   ["get", "/auth/me"],
   ["get", "/auth/login"],
+  ["post", "/auth/logout"],
+  ["put", "/auth/password"],
   ["post", "/health"],
   ["get", "/unknown"],
 ] as const)("%s %s without a session responds 401", async (method, path) => {
@@ -247,4 +249,247 @@ test("a successful sign-in deletes expired sessions only", async () => {
   vi.setSystemTime(new Date("2026-01-01T13:00:00Z"));
   expect((await getMe(app, expired)).status).toBe(401);
   expect((await getMe(app, valid)).status).toBe(200);
+});
+
+function signOut(app: App, token: string) {
+  return request(app).post("/auth/logout").auth(token, { type: "bearer" });
+}
+
+test("sign-out ends the current session only", async () => {
+  const { app } = await setUp();
+  const current = await getToken(app);
+  const other = await getToken(app);
+
+  const response = await signOut(app, current);
+
+  expect(response.status).toBe(204);
+  expect((await getMe(app, current)).status).toBe(401);
+  expect((await getMe(app, other)).status).toBe(200);
+});
+
+const newPassword = "battery staple";
+
+function changePassword(app: App, token: string, body: object) {
+  return request(app)
+    .put("/auth/password")
+    .auth(token, { type: "bearer" })
+    .send(body);
+}
+
+test("a password change replaces the password and ends the other sessions", async () => {
+  const { app, db } = await setUp();
+  await createAdministrator(db, {
+    ...credentials,
+    username: "ivan",
+    name: "Ivan Bondar",
+  });
+  const current = await getToken(app);
+  const other = await getToken(app);
+  const colleague = (await signIn(app, { ...credentials, username: "ivan" }))
+    .body.token;
+
+  const response = await changePassword(app, current, {
+    currentPassword: credentials.password,
+    newPassword,
+  });
+
+  expect(response.status).toBe(204);
+  expect((await getMe(app, current)).status).toBe(200);
+  expect((await getMe(app, other)).status).toBe(401);
+  expect((await getMe(app, colleague)).status).toBe(200);
+  expect((await signIn(app)).status).toBe(401);
+  expect(
+    (await signIn(app, { ...credentials, password: newPassword })).status,
+  ).toBe(200);
+});
+
+test("a wrong current password is refused and changes nothing", async () => {
+  const { app } = await setUp();
+  const current = await getToken(app);
+  const other = await getToken(app);
+
+  const response = await changePassword(app, current, {
+    currentPassword: "wrong",
+    newPassword,
+  });
+
+  expect(response.status).toBe(403);
+  expect(response.body).toEqual({
+    error: { code: "WRONG_PASSWORD", message: "Current password is wrong" },
+  });
+  expect((await getMe(app, current)).status).toBe(200);
+  expect((await getMe(app, other)).status).toBe(200);
+  expect((await signIn(app)).status).toBe(200);
+});
+
+test.each([
+  ["a missing current password", { newPassword }],
+  ["a missing new password", { currentPassword: credentials.password }],
+  [
+    "a new password of 7 characters",
+    { currentPassword: credentials.password, newPassword: "a".repeat(7) },
+  ],
+  [
+    "a new password of 129 characters",
+    { currentPassword: credentials.password, newPassword: "a".repeat(129) },
+  ],
+])(
+  "a password change with %s responds 400 and changes nothing",
+  async (_case, body) => {
+    const { app } = await setUp();
+    const token = await getToken(app);
+
+    const response = await changePassword(app, token, body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("BAD_REQUEST");
+    expect((await signIn(app)).status).toBe(200);
+  },
+);
+
+test.each([8, 128])(
+  "accepts a new password of %i characters",
+  async (length) => {
+    const { app } = await setUp();
+    const password = "a".repeat(length);
+
+    const response = await changePassword(app, await getToken(app), {
+      currentPassword: credentials.password,
+      newPassword: password,
+    });
+
+    expect(response.status).toBe(204);
+    expect((await signIn(app, { ...credentials, password })).status).toBe(200);
+  },
+);
+
+test("only one of two simultaneous password changes succeeds", async () => {
+  const { app } = await setUp();
+  const tokens = [await getToken(app), await getToken(app)];
+
+  const responses = await Promise.all(
+    tokens.map((token) =>
+      changePassword(app, token, {
+        currentPassword: credentials.password,
+        newPassword,
+      }),
+    ),
+  );
+
+  const statuses = responses.map(({ status }) => status);
+  expect(statuses.filter((status) => status === 204)).toHaveLength(1);
+  // 401 if the first change ended the session before the second one started.
+  expect(statuses.some((status) => status === 401 || status === 403)).toBe(
+    true,
+  );
+});
+
+test("a sign-in with the old password during a password change gives no lasting access", async () => {
+  const { app } = await setUp();
+  const token = await getToken(app);
+
+  let changed = false;
+  const change = changePassword(app, token, {
+    currentPassword: credentials.password,
+    newPassword,
+  }).then((response) => {
+    changed = true;
+    return response;
+  });
+  // Spread over the whole change, so that some sign-ins check the password
+  // before it is replaced and finish after.
+  const signIns = [];
+  while (!changed) {
+    // `then` sends the request now; supertest otherwise waits for `await`.
+    signIns.push(signIn(app).then((response) => response));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  expect((await change).status).toBe(204);
+  for (const { status, body } of await Promise.all(signIns)) {
+    expect([200, 401]).toContain(status);
+    if (status === 200) {
+      expect((await getMe(app, body.token)).status).toBe(401);
+    }
+  }
+});
+
+test("a storekeeper changes their password and signs out", async () => {
+  const { app, db } = await setUp();
+  // No endpoint creates storekeepers yet.
+  db.update(employees).set({ role: "storekeeper" }).run();
+  const token = await getToken(app);
+
+  const change = await changePassword(app, token, {
+    currentPassword: credentials.password,
+    newPassword,
+  });
+
+  expect(change.status).toBe(204);
+  expect((await signOut(app, token)).status).toBe(204);
+});
+
+const guess = { currentPassword: "wrong", newPassword };
+const validChange = { currentPassword: credentials.password, newPassword };
+
+async function guessPassword(app: App, token: string, times: number) {
+  for (let i = 0; i < times; i++) {
+    expect((await changePassword(app, token, guess)).status).toBe(403);
+  }
+}
+
+test("after 5 wrong current passwords a change responds 429 until 15 minutes pass", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T08:00:00Z") });
+  const { app } = await setUp();
+  const token = await getToken(app);
+  const otherToken = await getToken(app);
+  await guessPassword(app, token, 5);
+
+  vi.setSystemTime(new Date("2026-01-01T08:14:59Z"));
+  const limited = await changePassword(app, otherToken, validChange);
+
+  expect(limited.status).toBe(429);
+  expect(limited.body).toEqual({
+    error: {
+      code: "TOO_MANY_ATTEMPTS",
+      message: "Too many failed attempts, try again later",
+    },
+  });
+  expect((await signIn(app)).status).toBe(200);
+
+  vi.setSystemTime(new Date("2026-01-01T08:15:00Z"));
+  expect((await changePassword(app, token, validChange)).status).toBe(204);
+});
+
+test("a successful password change resets the failed attempts", async () => {
+  const { app } = await setUp();
+  const token = await getToken(app);
+  await guessPassword(app, token, 4);
+
+  expect((await changePassword(app, token, validChange)).status).toBe(204);
+
+  await guessPassword(app, token, 5);
+});
+
+test("wrong current passwords do not limit another employee", async () => {
+  const { app, db } = await setUp();
+  const ivan = { ...credentials, username: "ivan" };
+  await createAdministrator(db, { ...ivan, name: "Ivan Bondar" });
+  await guessPassword(app, await getToken(app), 5);
+
+  const ivanToken = (await signIn(app, ivan)).body.token;
+
+  expect((await changePassword(app, ivanToken, validChange)).status).toBe(204);
+});
+
+test("simultaneous wrong current passwords do not bypass the limit", async () => {
+  const { app } = await setUp();
+  const token = await getToken(app);
+
+  const responses = await Promise.all(
+    Array.from({ length: 8 }, () => changePassword(app, token, guess)),
+  );
+
+  const statuses = responses.map(({ status }) => status).sort();
+  expect(statuses).toEqual([403, 403, 403, 403, 403, 429, 429, 429]);
 });

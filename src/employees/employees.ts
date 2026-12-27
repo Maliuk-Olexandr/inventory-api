@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/database.ts";
 import { employees } from "../db/schema.ts";
@@ -26,10 +26,12 @@ const usernameSchema = z
   )
   .toLowerCase();
 
+export const newPasswordSchema = z.string().min(8).max(128);
+
 const administratorDetails = z.object({
   username: usernameSchema,
   name: z.string().trim().min(1, "Must not be empty").max(100),
-  password: z.string().min(8).max(128),
+  password: newPasswordSchema,
 });
 
 export type AdministratorDetails = z.input<typeof administratorDetails>;
@@ -75,4 +77,24 @@ export async function createAdministrator(
   }
 
   return administrator;
+}
+
+/** Returns `false` and changes nothing if `currentHash` is no longer current. */
+export function replacePasswordHash(
+  db: AppDatabase,
+  employeeId: number,
+  currentHash: string,
+  newHash: string,
+) {
+  const { changes } = db
+    .update(employees)
+    .set({ passwordHash: newHash })
+    .where(
+      and(
+        eq(employees.id, employeeId),
+        eq(employees.passwordHash, currentHash),
+      ),
+    )
+    .run();
+  return changes > 0;
 }

@@ -12,7 +12,7 @@ export function createApp(db: AppDatabase) {
   app.use(loginRoutes(db));
 
   app.use(requireSession(db));
-  app.use(authRoutes());
+  app.use(authRoutes(db));
   app.use(notFoundHandler);
   app.use(errorHandler);
 
