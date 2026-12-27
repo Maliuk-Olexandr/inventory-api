@@ -29,8 +29,8 @@ export function movementRoutes(db: AppDatabase) {
       ) => {
         const details = parseInput(movementDetails, req.body);
 
-        // Immediate, so that the stock level does not change between the check
-        // and the write.
+        // Immediate, so that the product and its stock level do not change
+        // between the checks and the write.
         const movement = db.transaction(
           () => {
             const employee = recheckSession(db, res);

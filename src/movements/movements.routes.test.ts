@@ -460,3 +460,51 @@ test.each(["put", "patch", "delete"] as const)(
     expect((await getHistory(app, admin)).body).toEqual([receipt.body]);
   },
 );
+
+function setActive(app: App, token: string, active: boolean) {
+  return request(app)
+    .patch("/products/1")
+    .auth(token, { type: "bearer" })
+    .send({ active })
+    .expect(200);
+}
+
+test.each(["receipts", "withdrawals"] as const)(
+  "%s of a deactivated product respond 409 and record nothing",
+  async (kind) => {
+    const { app, storekeeper } = await setUp();
+    await record(app, storekeeper, "receipts", { quantity: 5 });
+    await record(app, storekeeper, "withdrawals", { quantity: 5 });
+    const before = await getHistory(app, storekeeper);
+    await setActive(app, storekeeper, false);
+
+    const response = await record(app, storekeeper, kind, { quantity: 1 });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      error: {
+        code: "PRODUCT_DEACTIVATED",
+        message: "The product is deactivated",
+      },
+    });
+    const after = await getHistory(app, storekeeper);
+    expect(after.body).toHaveLength(2);
+    expect(after.body).toEqual(before.body);
+  },
+);
+
+test("a product that is activated again keeps its record and accepts movements", async () => {
+  const { app, storekeeper } = await setUp();
+  await record(app, storekeeper, "receipts", { quantity: 5 });
+  await record(app, storekeeper, "withdrawals", { quantity: 5 });
+  const history = await getHistory(app, storekeeper);
+  const { body: deactivated } = await setActive(app, storekeeper, false);
+
+  const { body: activated } = await setActive(app, storekeeper, true);
+
+  expect(activated).toEqual({ ...deactivated, active: true });
+  expect((await getHistory(app, storekeeper)).body).toEqual(history.body);
+  const response = await record(app, storekeeper, "receipts", { quantity: 3 });
+  expect(response.status).toBe(201);
+  expect(await getStockLevel(app, storekeeper)).toBe(3);
+});

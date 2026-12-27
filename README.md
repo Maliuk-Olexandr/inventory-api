@@ -118,11 +118,12 @@ curl -X PUT http://localhost:3000/employees/2/password \
 
 Both roles can use these endpoints.
 
-| Endpoint            | Description                                     |
-| ------------------- | ----------------------------------------------- |
-| `POST /products`    | Add a product                                   |
-| `GET /products`     | List all products, ordered by id                |
-| `GET /products/:id` | View one product, or get `404` if there is none |
+| Endpoint              | Description                                                  |
+| --------------------- | ------------------------------------------------------------ |
+| `POST /products`      | Add a product                                                |
+| `GET /products`       | List all products, including deactivated ones, ordered by id |
+| `GET /products/:id`   | View one product, or get `404` if there is none              |
+| `PATCH /products/:id` | Change the name, SKU, unit or active state                   |
 
 ```sh
 curl http://localhost:3000/products \
@@ -134,6 +135,25 @@ curl http://localhost:3000/products \
 A name has 1–100 characters, and two products can have the same one. A SKU has 1–50 characters: Latin letters, digits, `.`, `_`, `-` and `/`. It is stored in uppercase, and one that is taken in any letter case responds with `409`. The unit is `pcs`, `kg`, `g`, `l`, `ml` or `m`.
 
 Every product in a response has `stockLevel`, the quantity that is in the warehouse now. It is the sum of the receipts minus the sum of the withdrawals, so it is `0` for a new product.
+
+To change a product, send only the fields to change: `name`, `sku`, `unit` or `active`. The response is the updated product. An empty change or any other field responds with `400`, and an unknown product with `404`.
+
+```sh
+curl -X PATCH http://localhost:3000/products/1 \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"active":false}'
+```
+
+Products cannot be deleted, only deactivated. A deactivated product stays in the list with `active: false`, keeps its history and accepts no movements until `{"active":true}` activates it again. Its name and SKU can still be changed.
+
+A change that breaks one of these rules responds with `409` and changes nothing:
+
+| Code               | Rule                                                          |
+| ------------------ | ------------------------------------------------------------- |
+| `SKU_TAKEN`        | No two products share a SKU, in any letter case               |
+| `UNIT_IN_USE`      | The unit cannot change after the first receipt or withdrawal  |
+| `PRODUCT_IN_STOCK` | A product can be deactivated only when its stock level is `0` |
 
 ## Movements
 
@@ -165,7 +185,7 @@ The quantity is a whole number from 1 to 1,000,000 in the unit of the product. T
 }
 ```
 
-The server sets the time, and the employee is always the one who is signed in. An unknown product responds with `404`. A withdrawal larger than the stock level responds with `409` and the code `INSUFFICIENT_STOCK`, and the message states the current stock level.
+The server sets the time, and the employee is always the one who is signed in. An unknown product responds with `404`. A withdrawal larger than the stock level responds with `409` and the code `INSUFFICIENT_STOCK`, and the message states the current stock level. A receipt or withdrawal of a deactivated product responds with `409` and the code `PRODUCT_DEACTIVATED`.
 
 **History.** The history of a product is an array of its movements in the same form, and it is empty if there are none. The employee is shown with their current name, even after they are deactivated.
 

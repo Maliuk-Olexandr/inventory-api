@@ -8,7 +8,9 @@ import {
   findProductById,
   listProducts,
   type Product,
+  productChanges,
   productDetails,
+  updateProduct,
 } from "./products.ts";
 
 /** Finds the product whose id is in the URL or throws a `404` error. */
@@ -43,6 +45,24 @@ export function productRoutes(db: AppDatabase) {
   router.get("/products/:id", (req: Request<{ id: string }>, res) => {
     res.json(getProduct(db, req.params.id));
   });
+
+  router.patch(
+    "/products/:id",
+    express.json(),
+    (req: Request<{ id: string }>, res: Response<Product, SessionLocals>) => {
+      const changes = parseInput(productChanges, req.body);
+
+      // Immediate, so that nothing changes between the checks and the update.
+      const product = db.transaction(
+        () => {
+          recheckSession(db, res);
+          return updateProduct(db, getProduct(db, req.params.id), changes);
+        },
+        { behavior: "immediate" },
+      );
+      res.json(product);
+    },
+  );
 
   return router;
 }

@@ -43,10 +43,10 @@ function selectMovements(db: AppDatabase) {
 }
 
 /**
- * Throws a `409` error and records nothing if a withdrawal is larger than the
- * stock level. Expects details that `movementDetails` has validated. Call it in
- * the immediate transaction that read the product, so that its stock level is
- * current.
+ * Throws a `409` error and records nothing if the product is deactivated or a
+ * withdrawal is larger than the stock level. Expects details that
+ * `movementDetails` has validated. Call it in the immediate transaction that
+ * read the product, so that its state and stock level are current.
  */
 export function recordMovement(
   db: AppDatabase,
@@ -55,6 +55,13 @@ export function recordMovement(
   employee: Employee,
   { quantity, comment }: MovementDetails,
 ): Movement {
+  if (!product.active) {
+    throw new HttpError(
+      409,
+      "PRODUCT_DEACTIVATED",
+      "The product is deactivated",
+    );
+  }
   if (type === "withdrawal" && quantity > product.stockLevel) {
     throw new HttpError(
       409,
