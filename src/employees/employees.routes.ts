@@ -8,7 +8,7 @@ import {
 import { deleteAllSessions } from "../auth/sessions.ts";
 import type { AppDatabase } from "../db/database.ts";
 import { HttpError } from "../errors.ts";
-import { parseInput } from "../validation.ts";
+import { parseId, parseInput } from "../validation.ts";
 import {
   createEmployee,
   type Employee,
@@ -26,10 +26,9 @@ const passwordBody = z.object({ password: newPasswordSchema });
 
 /** Finds the employee whose id is in the URL or throws a `404` error. */
 function getEmployee(db: AppDatabase, id: string): Employee {
-  // Text that is not an id, such as `1.0`, belongs to no employee.
-  const employee = /^[1-9]\d*$/.test(id)
-    ? findEmployeeById(db, Number(id))
-    : undefined;
+  const employeeId = parseId(id);
+  const employee =
+    employeeId === undefined ? undefined : findEmployeeById(db, employeeId);
   if (!employee) {
     throw new HttpError(404, "EMPLOYEE_NOT_FOUND", "Employee not found");
   }

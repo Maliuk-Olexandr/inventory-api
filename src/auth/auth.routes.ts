@@ -58,7 +58,11 @@ function checkAdministrator(employee: Employee) {
   }
 }
 
-/** Lets a request through only when it carries the token of a valid session. */
+/**
+ * Lets a request through only when it carries the token of a valid session. An
+ * endpoint open to both roles that reads a body or awaits before a write must
+ * also call `recheckSession`.
+ */
 export function requireSession(
   db: AppDatabase,
 ): RequestHandler<unknown, unknown, unknown, unknown, SessionLocals> {
@@ -88,6 +92,18 @@ export const requireAdministrator: RequestHandler<
 };
 
 /**
+ * Repeats the check of `requireSession` for an endpoint open to both roles. Call
+ * it right before a write, with no `await` in between: the session may have ended
+ * while the server waited for the request body.
+ */
+export function recheckSession<Body>(
+  db: AppDatabase,
+  res: Response<Body, SessionLocals>,
+): Employee {
+  return authenticate(db, res.locals.token, res);
+}
+
+/**
  * Repeats the checks of `requireSession` and `requireAdministrator`. Call it
  * right before a write, with no `await` in between: the employee may have been
  * deactivated or demoted while the server waited for the request body.
@@ -96,7 +112,7 @@ export function recheckAdministrator<Body>(
   db: AppDatabase,
   res: Response<Body, SessionLocals>,
 ) {
-  checkAdministrator(authenticate(db, res.locals.token, res));
+  checkAdministrator(recheckSession(db, res));
 }
 
 // Ignores letter case, like `findEmployeeByUsername`. Hashed because sign-in

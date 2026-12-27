@@ -18,3 +18,13 @@ export const sessions = sqliteTable("sessions", {
     .references(() => employees.id),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+export const products = sqliteTable("products", {
+  id: integer().primaryKey({ autoIncrement: true }),
+  // Always uppercase, so the unique constraint ignores letter case.
+  sku: text().notNull().unique(),
+  name: text().notNull(),
+  unit: text({ enum: ["pcs", "kg", "g", "l", "ml", "m"] }).notNull(),
+  active: integer({ mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});

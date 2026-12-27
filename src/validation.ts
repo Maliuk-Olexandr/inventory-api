@@ -18,3 +18,8 @@ export function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
   }
   return result.data;
 }
+
+/** Returns the id in a URL, or `undefined` for other text, such as `1.0`. */
+export function parseId(text: string): number | undefined {
+  return /^[1-9]\d*$/.test(text) ? Number(text) : undefined;
+}

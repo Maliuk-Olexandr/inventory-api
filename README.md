@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small store. Employees can sign in and administrators can manage employees; there is no stock management yet.
+Inventory API for a small store. Employees sign in and keep a list of products, and administrators manage employees.
 
 Stack: TypeScript, Express, Drizzle ORM and SQLite.
 
@@ -114,6 +114,25 @@ curl -X PUT http://localhost:3000/employees/2/password \
   -d '{"password":"new password"}'
 ```
 
+## Products
+
+Both roles can use these endpoints.
+
+| Endpoint            | Description                                     |
+| ------------------- | ----------------------------------------------- |
+| `POST /products`    | Add a product                                   |
+| `GET /products`     | List all products, ordered by id                |
+| `GET /products/:id` | View one product, or get `404` if there is none |
+
+```sh
+curl http://localhost:3000/products \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Green tea","sku":"tea-1","unit":"pcs"}'
+```
+
+A name has 1–100 characters, and two products can have the same one. A SKU has 1–50 characters: Latin letters, digits, `.`, `_`, `-` and `/`. It is stored in uppercase, and one that is taken in any letter case responds with `409`. The unit is `pcs`, `kg`, `g`, `l`, `ml` or `m`.
+
 ## Configuration
 
 The defaults work without any setup. To change them, copy `.env.example` to `.env`.
@@ -155,5 +174,6 @@ src/
 ├── db/              Database connection and Drizzle schema
 ├── employees/       Employees, their endpoints and password hashing
 ├── health/          GET /health
+├── products/        Products and their endpoints
 └── testing/         Test helpers
 ```
