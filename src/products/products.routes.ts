@@ -12,7 +12,7 @@ import {
 } from "./products.ts";
 
 /** Finds the product whose id is in the URL or throws a `404` error. */
-function getProduct(db: AppDatabase, id: string): Product {
+export function getProduct(db: AppDatabase, id: string): Product {
   const productId = parseId(id);
   const product =
     productId === undefined ? undefined : findProductById(db, productId);

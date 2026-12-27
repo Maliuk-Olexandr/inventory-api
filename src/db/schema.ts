@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const employees = sqliteTable("employees", {
   id: integer().primaryKey({ autoIncrement: true }),
@@ -28,3 +28,23 @@ export const products = sqliteTable("products", {
   active: integer({ mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+// Never changed or deleted: a mistake is corrected with the opposite movement.
+export const movements = sqliteTable(
+  "movements",
+  {
+    id: integer().primaryKey({ autoIncrement: true }),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id),
+    employeeId: integer("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    type: text({ enum: ["receipt", "withdrawal"] }).notNull(),
+    // Always positive. The type tells whether it adds to the stock level.
+    quantity: integer().notNull(),
+    comment: text(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("movements_product_id_index").on(table.productId)],
+);

@@ -38,6 +38,25 @@ export async function getToken(app: App, body: object = credentials) {
   return response.body.token as string;
 }
 
+const storekeeperDetails = {
+  username: "ivan",
+  name: "Ivan Bondar",
+  role: "storekeeper",
+  password: "battery staple",
+};
+
+/** Creates an administrator and a storekeeper and signs them in. */
+export async function setUpBothRoles() {
+  const { app } = await setUp();
+  const admin = await getToken(app);
+  await request(app)
+    .post("/employees")
+    .auth(admin, { type: "bearer" })
+    .send(storekeeperDetails)
+    .expect(201);
+  return { app, admin, storekeeper: await getToken(app, storekeeperDetails) };
+}
+
 /**
  * Sends the headers of a request, runs `whileOpen` once the server waits for
  * the body, then sends the body and returns the response status.

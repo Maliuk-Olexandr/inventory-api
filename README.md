@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small store. Employees sign in and keep a list of products, and administrators manage employees.
+Inventory API for a small store. Employees sign in, keep a list of products and record what enters and leaves the warehouse, and administrators manage employees.
 
 Stack: TypeScript, Express, Drizzle ORM and SQLite.
 
@@ -133,6 +133,43 @@ curl http://localhost:3000/products \
 
 A name has 1–100 characters, and two products can have the same one. A SKU has 1–50 characters: Latin letters, digits, `.`, `_`, `-` and `/`. It is stored in uppercase, and one that is taken in any letter case responds with `409`. The unit is `pcs`, `kg`, `g`, `l`, `ml` or `m`.
 
+Every product in a response has `stockLevel`, the quantity that is in the warehouse now. It is the sum of the receipts minus the sum of the withdrawals, so it is `0` for a new product.
+
+## Movements
+
+A receipt brings a product into the warehouse and a withdrawal takes it out for any reason, such as a sale, damage or loss. Both roles can use these endpoints.
+
+| Endpoint                         | Description         |
+| -------------------------------- | ------------------- |
+| `POST /products/:id/receipts`    | Record a receipt    |
+| `POST /products/:id/withdrawals` | Record a withdrawal |
+
+```sh
+curl http://localhost:3000/products/1/withdrawals \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"quantity":2,"comment":"Damaged packaging"}'
+```
+
+The quantity is a whole number from 1 to 1,000,000 in the unit of the product. The comment is optional and has up to 500 characters. Both endpoints respond with `201` and the movement:
+
+```json
+{
+  "id": 2,
+  "type": "withdrawal",
+  "quantity": 2,
+  "comment": "Damaged packaging",
+  "createdAt": "2026-01-15T09:30:00.000Z",
+  "employee": { "id": 1, "name": "Olena Koval" }
+}
+```
+
+The server sets the time, and the employee is always the one who is signed in. An unknown product responds with `404`. A withdrawal larger than the stock level responds with `409` and the code `INSUFFICIENT_STOCK`, and the message states the current stock level.
+
+**Initial stock.** To start using the system, add each product and record the quantity that is already in the warehouse as a receipt, for example with the comment `Initial stock`.
+
+**Mistakes.** A movement cannot be changed or deleted. To correct one, record the opposite movement with a comment that explains it. For example, if a receipt of 100 should have been 10, record a withdrawal of 90.
+
 ## Configuration
 
 The defaults work without any setup. To change them, copy `.env.example` to `.env`.
@@ -174,6 +211,7 @@ src/
 ├── db/              Database connection and Drizzle schema
 ├── employees/       Employees, their endpoints and password hashing
 ├── health/          GET /health
+├── movements/       Receipts and withdrawals and their endpoints
 ├── products/        Products and their endpoints
 └── testing/         Test helpers
 ```

@@ -2,31 +2,11 @@ import request from "supertest";
 import { expect, test } from "vitest";
 import {
   type App,
-  getToken,
   sendBodyAfter,
-  setUp as setUpApp,
+  setUpBothRoles as setUp,
 } from "../testing/app.ts";
 
 const newProduct = { name: "Green tea", sku: "tea-1", unit: "pcs" };
-
-const ivan = {
-  username: "ivan",
-  name: "Ivan Bondar",
-  role: "storekeeper",
-  password: "battery staple",
-};
-
-/** Creates an administrator and a storekeeper and signs them in. */
-async function setUp() {
-  const { app } = await setUpApp();
-  const admin = await getToken(app);
-  await request(app)
-    .post("/employees")
-    .auth(admin, { type: "bearer" })
-    .send(ivan)
-    .expect(201);
-  return { app, admin, storekeeper: await getToken(app, ivan) };
-}
 
 function addProduct(app: App, token: string, body?: object) {
   return request(app)
@@ -57,6 +37,7 @@ test.each(["admin", "storekeeper"] as const)(
       unit: "pcs",
       active: true,
       createdAt: expect.any(String),
+      stockLevel: 0,
     });
   },
 );
