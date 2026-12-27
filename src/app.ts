@@ -1,4 +1,5 @@
 import express from "express";
+import { authRoutes, loginRoutes, requireSession } from "./auth/auth.routes.ts";
 import type { AppDatabase } from "./db/database.ts";
 import { errorHandler, notFoundHandler } from "./errors.ts";
 import { healthRoutes } from "./health/health.routes.ts";
@@ -6,7 +7,12 @@ import { healthRoutes } from "./health/health.routes.ts";
 export function createApp(db: AppDatabase) {
   const app = express();
 
+  // Public routes. Everything after `requireSession` needs a valid session.
   app.use(healthRoutes(db));
+  app.use(loginRoutes(db));
+
+  app.use(requireSession(db));
+  app.use(authRoutes());
   app.use(notFoundHandler);
   app.use(errorHandler);
 

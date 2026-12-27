@@ -19,3 +19,7 @@ _Avoid_: Warehouse worker, clerk
 **Deactivated employee**:
 An employee who may no longer sign in but whose record is kept, usually because they left. An administrator can activate them again.
 _Avoid_: Deleted employee, blocked employee
+
+**Session**:
+The period after an employee signs in during which the system recognizes them. It ends 12 hours after sign-in at the latest, and an employee can have several at once.
+_Avoid_: Login, connection

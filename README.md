@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small store. This is the project skeleton: it has a database connection, automated tests and a health check, but no business logic yet.
+Inventory API for a small store. Employees can sign in; there is no stock management yet.
 
 Stack: TypeScript, Express, Drizzle ORM and SQLite.
 
@@ -10,8 +10,14 @@ Requires Node.js 26 or later. Node.js runs the TypeScript files directly, so the
 
 ```sh
 npm install
+npm run db:migrate    # create or update the database tables
+npm run admin:create  # create the first administrator, asks for the details
 npm start
 ```
+
+The server does not apply migrations, so run `npm run db:migrate` again after an update that adds some.
+
+`npm run admin:create` needs an interactive terminal. It also works when employees already exist, for example to recover access when the only administrator forgot their password.
 
 Then check that the server works:
 
@@ -20,6 +26,33 @@ curl http://localhost:3000/health
 ```
 
 `GET /health` responds with `200` and `{"status":"ok"}` when the database is available, and with `503` and `{"status":"error"}` when it is not.
+
+## Authentication
+
+Only these endpoints are public:
+
+- `GET /health`
+- `POST /auth/login`
+
+Every other path responds with `401` without a valid session, even if the path does not exist.
+
+Sign in to get a session token:
+
+```sh
+curl http://localhost:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"olena","password":"your password"}'
+```
+
+The response is `{"token":"..."}`. Send the token with each request, for example to see your own details:
+
+```sh
+curl http://localhost:3000/auth/me -H "Authorization: Bearer <token>"
+```
+
+A session ends 12 hours after sign-in.
+
+**Use HTTPS for anything beyond a local machine.** The server itself uses plain HTTP, so passwords and tokens can be intercepted. Put it behind a reverse proxy that handles HTTPS.
 
 ## Configuration
 
@@ -34,28 +67,33 @@ The database runs in WAL mode, so SQLite keeps `-wal` and `-shm` files next to t
 
 ## Commands
 
-| Command               | Description                                       |
-| --------------------- | ------------------------------------------------- |
-| `npm start`           | Start the server                                  |
-| `npm test`            | Run the tests                                     |
-| `npm run typecheck`   | Check types                                       |
-| `npm run lint`        | Check linting and formatting                      |
-| `npm run format`      | Fix formatting and safe lint problems             |
-| `npm run db:generate` | Generate a migration from `src/db/schema.ts`      |
-| `npm run db:migrate`  | Apply migrations. The server does not apply them. |
-
-There are no tables yet, so there are no migrations and `npm run db:migrate` fails. Generate the first migration together with the first table.
+| Command                | Description                                       |
+| ---------------------- | ------------------------------------------------- |
+| `npm start`            | Start the server                                  |
+| `npm run admin:create` | Create an administrator                           |
+| `npm test`             | Run the tests                                     |
+| `npm run typecheck`    | Check types                                       |
+| `npm run lint`         | Check linting and formatting                      |
+| `npm run format`       | Fix formatting and safe lint problems             |
+| `npm run db:generate`  | Generate a migration from `src/db/schema.ts`      |
+| `npm run db:migrate`   | Apply migrations. The server does not apply them. |
 
 ## Structure
 
 Code is grouped by feature. Tests are next to the code they test.
 
 ```
+drizzle/             Generated migrations
 src/
-├── server.ts    Opens the database and the port, handles shutdown
-├── app.ts       Creates the Express app
-├── config.ts    Reads and validates environment variables
-├── errors.ts    JSON error responses
-├── db/          Database connection and Drizzle schema
-└── health/      GET /health
+├── server.ts        Opens the database and the port, handles shutdown
+├── admin-create.ts  Asks for the details of an administrator and creates them
+├── app.ts           Creates the Express app, separates public routes from the rest
+├── config.ts        Reads and validates environment variables
+├── errors.ts        JSON error responses
+├── validation.ts    Input validation
+├── auth/            Sign-in, sessions and GET /auth/me
+├── db/              Database connection and Drizzle schema
+├── employees/       Employees and password hashing
+├── health/          GET /health
+└── testing/         Test helpers
 ```
