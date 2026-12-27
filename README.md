@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small store. Employees can sign in; there is no stock management yet.
+Inventory API for a small store. Employees can sign in and administrators can add and view employees; there is no stock management yet.
 
 Stack: TypeScript, Express, Drizzle ORM and SQLite.
 
@@ -71,6 +71,25 @@ Both respond with `204`. A wrong current password responds with `403`. After 5 w
 
 **Use HTTPS for anything beyond a local machine.** The server itself uses plain HTTP, so passwords and tokens can be intercepted. Put it behind a reverse proxy that handles HTTPS.
 
+## Employees
+
+Only administrators can use these endpoints. A storekeeper gets `403`.
+
+| Endpoint             | Description                                      |
+| -------------------- | ------------------------------------------------ |
+| `POST /employees`    | Add an employee, who can sign in straight away   |
+| `GET /employees`     | List all employees, including deactivated ones   |
+| `GET /employees/:id` | View one employee, or get `404` if there is none |
+
+```sh
+curl http://localhost:3000/employees \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"ivan","name":"Ivan Bondar","role":"storekeeper","password":"initial password"}'
+```
+
+The role is `admin` or `storekeeper`. A username has 3–32 characters: Latin letters, digits, `.`, `_` and `-`. It is stored in lowercase, and one that is taken in any letter case responds with `409`. A name has 1–100 characters. A password has 8–128 characters.
+
 ## Configuration
 
 The defaults work without any setup. To change them, copy `.env.example` to `.env`.
@@ -110,7 +129,7 @@ src/
 ├── validation.ts    Input validation
 ├── auth/            Sign-in, sign-out, sessions, GET /auth/me and password change
 ├── db/              Database connection and Drizzle schema
-├── employees/       Employees and password hashing
+├── employees/       Employees, their endpoints and password hashing
 ├── health/          GET /health
 └── testing/         Test helpers
 ```

@@ -34,12 +34,22 @@ function fromBodyParser(error: unknown) {
   );
 }
 
+/** Recognizes the error of the router for a path such as `/employees/%zz`. */
+function fromRouter(error: unknown) {
+  return error instanceof URIError && "status" in error && error.status === 400
+    ? new HttpError(400, "BAD_REQUEST", "URL is malformed")
+    : undefined;
+}
+
 export const notFoundHandler: RequestHandler = () => {
   throw new HttpError(404, "NOT_FOUND", "Resource not found");
 };
 
 export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
-  const httpError = error instanceof HttpError ? error : fromBodyParser(error);
+  const httpError =
+    error instanceof HttpError
+      ? error
+      : (fromBodyParser(error) ?? fromRouter(error));
 
   if (!httpError) {
     console.error("Unexpected error:", error);

@@ -59,6 +59,23 @@ export function requireSession(
   };
 }
 
+/**
+ * Restricts an endpoint to administrators. Name it in the definition of each
+ * such endpoint: without it, an endpoint is open to both roles.
+ */
+export const requireAdministrator: RequestHandler<
+  unknown,
+  unknown,
+  unknown,
+  unknown,
+  SessionLocals
+> = (_req, res, next) => {
+  if (res.locals.employee.role !== "admin") {
+    throw new HttpError(403, "FORBIDDEN", "Administrator role required");
+  }
+  next();
+};
+
 // Ignores letter case, like `findEmployeeByUsername`. Hashed because sign-in
 // accepts usernames of any length, and the attempt limit keeps them in memory.
 function hashUsername(username: string) {
